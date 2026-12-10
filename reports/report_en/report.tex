@@ -64,11 +64,15 @@ We want to understand how the training objective affects the detection and local
 \section{Related Work}
 \label{sec:related}
 
-\textbf{Dataset.} Bergmann et al.~\cite{bergmann2019mvtec, bergmann2021mvtec} introduced MVTec AD for unsupervised anomaly detection in industrial images. The training set contains only good images, and the test set contains good and defective images with pixel-level masks. The authors evaluate several methods, including convolutional autoencoders, and find that no single method works best on all categories. They also show a known weakness of reconstruction-based methods: the reconstruction error can be high in normal regions that the autoencoder does not reconstruct well, such as sharp edges and fine texture, which causes false alarms. This makes the autoencoder a natural baseline, but also one whose limitations we need to measure. It is our variant A.
+\textbf{Anomaly detection.} Anomaly detection is the task of finding samples that differ from a model of normal data. Ruff et al.~\cite{ruff2021unifying} review deep and classical methods and group them into three families: density estimation, one-class classification and reconstruction-based methods. All three learn only from normal data. This is the setting of our project: the training set contains only good products, and a defect is anything that does not fit the learned model of normality.
 
-\textbf{Denoising autoencoders.} Vincent et al.~\cite{vincent2008denoising} train an autoencoder to recover the original input from a deliberately corrupted version of it. Because the input and the target differ, the network cannot simply copy its input and has to learn the structure of the data. Variant B uses this idea: the architecture and the loss stay the same as in A, and only the training input changes. Our expectation is that a model trained to remove corruption will also tend to ``repair'' real defects, which would make them stand out in the reconstruction error.
+\textbf{Benchmark.} Bergmann et al.~\cite{bergmann2019mvtec} introduced MVTec AD, the standard benchmark for unsupervised anomaly detection in industrial images. The training set contains only good images, and the test set contains good and defective images with pixel-level masks, so both detection and localization can be measured. The authors evaluate several baselines, including convolutional autoencoders and generative adversarial networks, and find that no method works best on all 15 categories. Results differ strongly between categories and between objects and textures. For this reason we report all our results per category.
 
-\textbf{Segmentation and synthetic anomalies.} U-Net~\cite{ronneberger2015unet} is an encoder--decoder network for segmentation. Skip connections pass high-resolution features from the encoder directly to the decoder, so the network combines context from deep layers with fine details from shallow layers and produces precise per-pixel masks. Two methods show how to train with synthetic defects when real ones are not available. CutPaste~\cite{li2021cutpaste} cuts a patch from an image and pastes it at another position, and trains a network to recognise such changes. DRAEM~\cite{zavrtanik2021draem} pastes textures from an external dataset into irregular regions of the image and trains a segmentation network to find them. Variant C is inspired by these methods but is not a reproduction of either. An important question for C is whether the network learns to detect real defects or only artefacts of our synthesis procedure.
+\textbf{Reconstruction-based methods.} These methods train a model to reproduce good images and use the reconstruction error as the anomaly map. The idea is that the model has never seen defects and therefore cannot reconstruct them. AnoGAN~\cite{schlegl2017anogan} uses a generative adversarial network trained on normal images and scores a new image by how well the generator can reproduce it. Bergmann et al.~\cite{bergmann2019ssim} use a convolutional autoencoder for defect segmentation and show a known weakness of the per-pixel reconstruction error: it is also high on normal edges and fine texture that the autoencoder reconstructs slightly blurred or shifted, which causes false alarms. They reduce this effect with a structural similarity (SSIM) loss. Our variants A and B belong to this family. Variant B trains the autoencoder to restore clean images from corrupted inputs, so that it cannot learn to simply copy its input.
+
+\textbf{Training with synthetic anomalies.} Another approach creates artificial defects on good images and trains a network to detect them, which turns the problem into a supervised one without needing real defects. CutPaste~\cite{li2021cutpaste} cuts a patch from an image and pastes it at a random position. DRAEM~\cite{zavrtanik2021draem} blends textures from an external dataset into randomly shaped regions and trains a segmentation network to find these regions. Both methods detect real defects much better than reconstruction-based baselines on MVTec AD. Variant C follows this idea in a simplified form. The open question is whether a network trained on synthetic defects also finds real ones, or only learns the artefacts of the synthesis.
+
+\textbf{Pretrained features.} The best results on MVTec AD come from methods that do not train a network on the dataset at all. PatchCore~\cite{roth2022patchcore} stores features of good image patches from a network pretrained on ImageNet and scores a new patch by its distance to the nearest stored patch. It reaches an image-level AUROC of up to 99.6\,\%. We do not use pretrained features, because our goal is to compare training objectives for networks trained from scratch. PatchCore shows the current upper range of results and helps to put our numbers in context.
 
 \section{Data Analysis}
 \label{sec:data}
@@ -77,7 +81,7 @@ The full analysis is in the accompanying notebook, which produces all numbers, t
 
 \subsection{Source and structure}
 
-We use the Kaggle copy of MVTec AD~\cite{kaggle_mvtec}. It contains 5354 images in 15 categories: 10 objects (for example \texttt{bottle}, \texttt{screw} and \texttt{transistor}) and 5 textures (\texttt{carpet}, \texttt{grid}, \texttt{leather}, \texttt{tile} and \texttt{wood}). Each image belongs to one category and is labelled either \texttt{good} or with the name of a defect type, such as \texttt{broken\_small} or \texttt{crack}. Every defective test image has a binary mask that marks the defect pixels. Fig.~\ref{fig:examples} shows examples. The dataset is released under the CC~BY-NC-SA~4.0 licence, and we use it for educational purposes only.
+We use the Kaggle copy~\cite{kaggle_mvtec} of MVTec AD~\cite{bergmann2019mvtec}. It contains 5354 images in 15 categories: 10 objects (for example \texttt{bottle}, \texttt{screw} and \texttt{transistor}) and 5 textures (\texttt{carpet}, \texttt{grid}, \texttt{leather}, \texttt{tile} and \texttt{wood}). Each image belongs to one category and is labelled either \texttt{good} or with the name of a defect type, such as \texttt{broken\_small} or \texttt{crack}. Every defective test image has a binary mask that marks the defect pixels. Fig.~\ref{fig:examples} shows examples. The dataset is released under the CC~BY-NC-SA~4.0 licence, and we use it for educational purposes only.
 
 \begin{figure*}[t]
 \centering
@@ -197,7 +201,7 @@ If the same image were in both the training and the test set, the test results w
 \section{Methods}
 \label{sec:methods}
 
-\todo{checkpoint 3. For each variant (A: convolutional autoencoder, B: denoising autoencoder, C: U-Net trained on synthetic defects): architecture, loss, how the anomaly map and the image-level anomaly score are computed, how the decision threshold is chosen, the theoretical background and the reasons for the main design choices.}
+\todo{checkpoint 3. For each variant (A: convolutional autoencoder, B: denoising autoencoder, C: U-Net trained on synthetic defects): architecture, loss, how the anomaly map and the image-level anomaly score are computed, how the decision threshold is chosen, the theoretical background with references to the original papers (for example denoising autoencoders and U-Net), and the reasons for the main design choices.}
 
 \section{Experiments}
 \label{sec:experiments}
@@ -207,7 +211,7 @@ If the same image were in both the training and the test set, the test results w
 \subsection{Evaluation metrics}
 \label{sec:metrics}
 
-The main detection metric is the image-level AUROC, the area under the ROC curve. It equals the probability that a randomly chosen defective image receives a higher score than a randomly chosen good image, so it does not depend on the threshold. With a decision threshold chosen on the validation set we also report precision, recall on defective images, F1 score, false-alarm rate and the confusion matrix. For localization we compute AUROC and average precision (AP) over all test pixels. Since defect pixels are a small minority, pixel AUROC can look very good even when the defect is poorly localized; AP focuses on the defect pixels and is more informative in this case. We report each metric per category and as the mean over categories, as mean $\pm$ standard deviation over the random seeds, together with the number of parameters and the processing time per image. We will also show qualitative examples with the input, the true mask and the anomaly maps of all three models.
+The main detection metric is the image-level AUROC, the area under the ROC curve~\cite{fawcett2006roc}. It equals the probability that a randomly chosen defective image receives a higher score than a randomly chosen good image, so it does not depend on the threshold. With a decision threshold chosen on the validation set we also report precision, recall on defective images, F1 score, false-alarm rate and the confusion matrix. For localization we compute AUROC and average precision (AP) over all test pixels. Since defect pixels are a small minority, pixel AUROC can look very good even when the defect is poorly localized; AP focuses on the defect pixels and is more informative for such imbalanced data~\cite{saito2015precision}. We report each metric per category and as the mean over categories, as mean $\pm$ standard deviation over the random seeds, together with the number of parameters and the processing time per image. We will also show qualitative examples with the input, the true mask and the anomaly maps of all three models.
 
 \section{Results}
 \label{sec:results}
@@ -224,19 +228,19 @@ The main detection metric is the image-level AUROC, the area under the ROC curve
 
 \todo{checkpoint 4. Short summary of the main findings and possible next steps.}
 
-\begin{thebibliography}{9}
+\begin{thebibliography}{10}
+
+\bibitem{ruff2021unifying}
+L.~Ruff, J.~R. Kauffmann, R.~A. Vandermeulen, G.~Montavon, W.~Samek, M.~Kloft, T.~G. Dietterich, and K.-R. Müller, ``A unifying review of deep and shallow anomaly detection,'' \emph{Proceedings of the IEEE}, vol.~109, no.~5, pp. 756--795, 2021.
 
 \bibitem{bergmann2019mvtec}
 P.~Bergmann, M.~Fauser, D.~Sattlegger, and C.~Steger, ``MVTec AD -- A comprehensive real-world dataset for unsupervised anomaly detection,'' in \emph{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2019, pp. 9592--9600.
 
-\bibitem{bergmann2021mvtec}
-P.~Bergmann, K.~Batzner, M.~Fauser, D.~Sattlegger, and C.~Steger, ``The MVTec anomaly detection dataset: A comprehensive real-world dataset for unsupervised anomaly detection,'' \emph{International Journal of Computer Vision}, vol.~129, pp. 1038--1059, 2021.
+\bibitem{schlegl2017anogan}
+T.~Schlegl, P.~Seeböck, S.~M. Waldstein, U.~Schmidt-Erfurth, and G.~Langs, ``Unsupervised anomaly detection with generative adversarial networks to guide marker discovery,'' in \emph{Information Processing in Medical Imaging (IPMI)}, 2017, pp. 146--157.
 
-\bibitem{vincent2008denoising}
-P.~Vincent, H.~Larochelle, Y.~Bengio, and P.-A. Manzagol, ``Extracting and composing robust features with denoising autoencoders,'' in \emph{Proc. 25th Int. Conf. Machine Learning (ICML)}, 2008, pp. 1096--1103.
-
-\bibitem{ronneberger2015unet}
-O.~Ronneberger, P.~Fischer, and T.~Brox, ``U-Net: Convolutional networks for biomedical image segmentation,'' in \emph{Medical Image Computing and Computer-Assisted Intervention (MICCAI)}, 2015, pp. 234--241.
+\bibitem{bergmann2019ssim}
+P.~Bergmann, S.~Löwe, M.~Fauser, D.~Sattlegger, and C.~Steger, ``Improving unsupervised defect segmentation by applying structural similarity to autoencoders,'' in \emph{Proc. 14th Int. Joint Conf. Computer Vision, Imaging and Computer Graphics Theory and Applications (VISAPP)}, 2019, pp. 372--380.
 
 \bibitem{li2021cutpaste}
 C.-L. Li, K.~Sohn, J.~Yoon, and T.~Pfister, ``CutPaste: Self-supervised learning for anomaly detection and localization,'' in \emph{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2021, pp. 9664--9674.
@@ -244,8 +248,17 @@ C.-L. Li, K.~Sohn, J.~Yoon, and T.~Pfister, ``CutPaste: Self-supervised learning
 \bibitem{zavrtanik2021draem}
 V.~Zavrtanik, M.~Kristan, and D.~Skočaj, ``DRAEM -- A discriminatively trained reconstruction embedding for surface anomaly detection,'' in \emph{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2021, pp. 8330--8339.
 
+\bibitem{roth2022patchcore}
+K.~Roth, L.~Pemula, J.~Zepeda, B.~Schölkopf, T.~Brox, and P.~Gehler, ``Towards total recall in industrial anomaly detection,'' in \emph{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2022, pp. 14318--14328.
+
 \bibitem{kaggle_mvtec}
-Kaggle, ``MVTec AD,'' \url{https://www.kaggle.com/datasets/ipythonx/mvtec-ad}.
+Kaggle, ``MVTec AD,'' \url{https://www.kaggle.com/datasets/ipythonx/mvtec-ad} (dataset source).
+
+\bibitem{fawcett2006roc}
+T.~Fawcett, ``An introduction to ROC analysis,'' \emph{Pattern Recognition Letters}, vol.~27, no.~8, pp. 861--874, 2006.
+
+\bibitem{saito2015precision}
+T.~Saito and M.~Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,'' \emph{PLoS ONE}, vol.~10, no.~3, e0118432, 2015.
 
 \end{thebibliography}
 
