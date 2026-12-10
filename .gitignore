@@ -22,3 +22,7 @@ access_token
 
 # OS
 .DS_Store
+
+# Report build output (figures come from the notebook)
+reports/**/slike/
+reports/**/*.pdf

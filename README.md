@@ -8,8 +8,7 @@ defect-free products are available for training. Models are trained only on
 good images from the MVTec AD dataset and must flag anything that differs from
 them, both per image and per pixel. We compare three variants: (A) a
 convolutional autoencoder, (B) a denoising autoencoder and (C) a small U-Net
-trained to segment synthetic defects. We use three categories: bottle,
-hazelnut and tile.
+trained to segment synthetic defects. We use all 15 categories.
 
 ## Setup
 
@@ -32,6 +31,17 @@ data/         dataset (not committed, see data/README.md)
 outputs/      checkpoints, logs and results (not committed)
 reports/      project report and presentation
 ```
+
+## Notebooks and report
+
+- `notebooks/01_analiza_podataka.ipynb`: data analysis (split, statistics,
+  examples, defect size, duplicates). Runs on Kaggle with the dataset attached.
+  It writes `manifest.csv` and the report figures to `analiza/slike/`.
+- `reports/izvjestaj_1/izvjestaj.tex`: report in the IEEE conference template.
+  Copy `primjeri.png`, `broj_slika.png` and `velicina_defekata.png` from the
+  notebook output into `reports/izvjestaj_1/slike/`, then build with
+  `tectonic izvjestaj.tex` or upload the folder to Overleaf. Figures and the
+  PDF are not committed.
 
 ## Data
 
@@ -84,7 +94,7 @@ python scripts/download_data.py
 ```
 
 The script downloads the full archive once (about 5 GB), extracts only bottle,
-hazelnut and tile into `data/mvtec_ad/<category>/` and deletes the archive.
+hazelnut and tile (the notebook on Kaggle uses all 15 categories) into `data/mvtec_ad/<category>/` and deletes the archive.
 You need about 6 GB of free disk space during the download. Categories that
 are already present are skipped, so the script is safe to run again.
 

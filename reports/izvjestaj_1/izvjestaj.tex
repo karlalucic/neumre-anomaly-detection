@@ -1,0 +1,248 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{newtxtext,newtxmath}
+\else
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\fi
+\usepackage[croatian]{babel}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\sisetup{output-decimal-marker={,}}
+\graphicspath{{slike/}}
+
+\begin{document}
+
+\title{Vizualno otkrivanje i lokalizacija nepravilnosti\\na proizvodima primjenom neuronskih mreža}
+
+\author{
+\IEEEauthorblockN{Borna Elez, Karla Lučić, Nikša Mujo, Karlo Španović, Ivan Došlić}
+\IEEEauthorblockA{Fakultet elektrotehnike i računarstva, Sveučilište u Zagrebu\\
+Zagreb, Hrvatska\\
+\{borna.elez, karla.lucic, niksa.mujo, karlo.spanovic, ivan.doslic\}@fer.hr}
+}
+
+\maketitle
+
+\begin{abstract}
+U industrijskoj kontroli kvalitete lako je prikupiti slike ispravnih proizvoda, a primjeri nedostataka su rijetki i raznoliki. Zato zadatak promatramo kao otkrivanje anomalija: model uči samo na ispravnim slikama, a na testnim slikama mora odlučiti ima li proizvod nedostatak i pokazati gdje se nalazi. Uspoređujemo tri pristupa: konvolucijski autoenkoder, autoenkoder koji uči uklanjati umjetni šum i mrežu U-Net učenu na umjetnim nedostacima. Koristimo svih 15 kategorija skupa MVTec AD. U ovom izvještaju opisujemo zadatak i analizu podataka: podjelu skupa, neuravnoteženost kategorija i oznaka, svojstva slika i veličinu nedostataka. Analiza pokazuje da 72,9\,\% testnih slika ima nedostatak i da 39,7\,\% nedostataka pokriva manje od 1\,\% slike, pa kao glavne mjere koristimo AUROC i prosječnu preciznost.
+\end{abstract}
+
+\begin{IEEEkeywords}
+otkrivanje anomalija, kontrola kvalitete, autoenkoder, U-Net, MVTec AD
+\end{IEEEkeywords}
+
+\section{Uvod}
+
+Automatizirana vizualna kontrola kvalitete koristi se u proizvodnji kako bi se neispravni proizvodi uklonili prije isporuke. Kamera snima svaki proizvod, a sustav treba odlučiti je li proizvod ispravan. Ručni pregled je spor, skup i ovisi o umoru i iskustvu radnika, pa postoji potreba za automatskim sustavom.
+
+Nedostaci se razlikuju po izgledu, položaju i veličini. Na boci to može biti lom ili onečišćenje, na tkanini rupa ili promjena boje, a na vijku ogrebotina na navoju. Mnogi nedostaci zauzimaju vrlo mali dio slike. Osim toga, neispravni proizvodi su rijetki, a nove vrste nedostataka mogu se pojaviti tek tijekom proizvodnje. Zato je teško prikupiti dovoljno označenih primjera svake vrste nedostatka za učenje običnog klasifikatora. Slike ispravnih proizvoda, s druge strane, lako je prikupiti u velikom broju.
+
+Zbog toga zadatak promatramo kao \emph{otkrivanje anomalija}. Model uči samo na ispravnim slikama i treba prepoznati sve što od njih odstupa. Za svaku testnu sliku sustav daje tri izlaza: ocjenu anomalnosti, odluku je li proizvod ispravan te kartu anomalnosti koja pokazuje gdje se nalazi nedostatak. Vrstu nedostatka ne predviđamo.
+
+Cilj rada je usporediti tri načina učenja konvolucijske neuronske mreže za ovaj zadatak, uz istu podjelu podataka i iste mjere vrednovanja:
+\begin{itemize}
+\item \textbf{A:} konvolucijski autoenkoder koji uči rekonstruirati ispravne slike;
+\item \textbf{B:} isti autoenkoder koji uči rekonstruirati čistu sliku iz ulaza s umjetnim šumom;
+\item \textbf{C:} mala mreža U-Net koja uči segmentirati umjetne nedostatke dodane na ispravne slike.
+\end{itemize}
+Zanima nas kako cilj učenja utječe na otkrivanje i lokalizaciju stvarnih nedostataka te razlikuju li se rezultati za objekte i teksture. Ne pretpostavljamo da će složeniji pristup biti bolji.
+
+U poglavlju~\ref{sec:literatura} opisujemo srodne radove, a u poglavlju~\ref{sec:zadatak} formalno definiramo zadatak. Poglavlje~\ref{sec:podaci} sadrži analizu skupa podataka, a poglavlje~\ref{sec:plan} plan metoda i eksperimenata.
+
+\section{Srodni radovi}
+\label{sec:literatura}
+
+Skup MVTec AD~\cite{bergmann2019mvtec, bergmann2021mvtec} napravljen je za ovaj zadatak: skup za učenje sadrži samo ispravne slike, a testni skup ispravne i neispravne slike s maskama nedostataka. Autori na njemu uspoređuju nekoliko metoda učenja na ispravnim slikama, među njima i autoenkodere. Zaključuju da pogreška rekonstrukcije može biti velika i na ispravnim dijelovima koje model nije dobro obnovio, što stvara lažne alarme. Zato je rekonstrukcijski autoenkoder dobra polazna točka, ali i model čija ograničenja trebamo izmjeriti. Zato ga koristimo kao prvu varijantu.
+
+Vincent i sur.~\cite{vincent2008denoising} uče autoenkoder da iz namjerno oštećenog ulaza vrati izvornu sliku. Takav model mora naučiti strukturu podataka umjesto da samo kopira ulaz. Na toj ideji temelji se varijanta B, u kojoj arhitektura i cilj ostaju isti kao u A, a mijenja se samo ulaz pri učenju.
+
+U-Net~\cite{ronneberger2015unet} je segmentacijska mreža koja preskočnim vezama spaja grubi kontekst iz dubljih slojeva s detaljima iz plićih slojeva, pa daje preciznu masku po pikselu. CutPaste~\cite{li2021cutpaste} stvara umjetne nedostatke izrezivanjem i lijepljenjem dijelova slike, a DRAEM~\cite{zavrtanik2021draem} umeće teksture iz drugih slika i uči mrežu segmentirati te promjene. Ti radovi motiviraju varijantu C, ali ona nije reprodukcija nijednog od tih sustava. Posebno ćemo provjeriti prepoznaje li model stvarne nedostatke, a ne samo tragove postupka kojim smo stvorili umjetne.
+
+\section{Definicija zadatka}
+\label{sec:zadatak}
+
+Na razini slike odluka je binarna: oznaka $y=0$ znači ispravan proizvod, a $y=1$ proizvod s nedostatkom. Ipak, to nije obična nadzirana binarna klasifikacija, jer skup za učenje sadrži samo slike s oznakom 0 (tablica~\ref{tab:podjela}). Model zato ne uči granicu između dviju klasa, nego svakoj slici $x$ daje ocjenu anomalnosti $s(x)$. Odluka nastaje usporedbom s pragom $\tau$:
+\begin{equation}
+\hat{y} = \begin{cases} 1, & s(x) > \tau,\\ 0, & \text{inače.} \end{cases}
+\end{equation}
+Prag određujemo samo na ispravnim validacijskim slikama, jer validacijski skup nema nedostataka.
+
+Zadatak ima dvije razine. \emph{Detekcija} odlučuje ima li slika nedostatak, a vrednujemo je pomoću oznake $y$. \emph{Lokalizacija} daje kartu anomalnosti veličine $256\times256$, a vrednujemo je pomoću binarne maske nedostatka po pikselu. Vrsta nedostatka (npr. \texttt{broken\_small}) služi samo za analizu pogrešaka.
+
+\begin{table}[t]
+\centering
+\caption{Oznake po skupovima nakon podjele}
+\label{tab:podjela}
+\begin{tabular}{lrrr}
+\toprule
+Skup & $y=0$ (ispravno) & $y=1$ (nedostatak) & Ukupno \\
+\midrule
+učenje     & 2903 & 0    & 2903 \\
+validacija & 726  & 0    & 726  \\
+test       & 467  & 1258 & 1725 \\
+\midrule
+ukupno     & 4096 & 1258 & 5354 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Analiza podataka}
+\label{sec:podaci}
+
+\subsection{Izvor i struktura}
+
+Koristimo kopiju skupa MVTec AD s Kagglea~\cite{kaggle_mvtec}. Skup ima 5354 slike u 15 kategorija: 10 objekata (npr. \texttt{bottle}, \texttt{screw}) i 5 tekstura (\texttt{carpet}, \texttt{grid}, \texttt{leather}, \texttt{tile}, \texttt{wood}). Svaka slika ima kategoriju i oznaku \texttt{good} ili naziv vrste nedostatka, a svaka neispravna testna slika ima i binarnu masku nedostatka. Skup je objavljen pod licencom CC BY-NC-SA 4.0 i koristimo ga samo u obrazovne svrhe. Primjeri slika i maski prikazani su na slici~\ref{fig:primjeri}.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{primjeri.png}
+\caption{Primjeri iz pet kategorija. Gore: ispravna testna slika. Sredina: slika s nedostatkom. Dolje: ista slika s maskom nedostatka (crveno). Nedostatak na \texttt{screw} zauzima samo nekoliko piksela.}
+\label{fig:primjeri}
+\end{figure*}
+
+\subsection{Podjela skupa}
+
+Iz službenog skupa \texttt{train/good} svake kategorije nasumično izdvajamo 20\,\% slika za validaciju, uz fiksno sjeme 42. Tako dobivamo 2903 slike za učenje i 726 za validaciju; oba skupa sadrže samo ispravne slike. Službeni testni skup ostaje netaknut i ima 467 ispravnih i 1258 neispravnih slika. Ne koristimo ga za učenje, podešavanje hiperparametara ni određivanje praga. Podjelu spremamo u datoteku \texttt{manifest.csv}, pa svi modeli koriste iste primjere.
+
+\subsection{Neuravnoteženost kategorija i oznaka}
+
+Broj slika po kategoriji kreće se od 102 (\texttt{toothbrush}) do 501 (\texttt{hazelnut}), uz prosjek 356,9, medijan 351 i standardnu devijaciju 91,8 (slika~\ref{fig:broj}). Za \texttt{toothbrush} imamo samo 48 slika za učenje, što je malo za učenje mreže.
+
+U testnom skupu 72,9\,\% slika ima nedostatak, od 40\,\% (\texttt{transistor}) do 84\,\% (\texttt{pill}) po kategoriji (tablica~\ref{tab:kategorije}). Zbog toga točnost nije dobra mjera: model koji svaku sliku proglasi neispravnom imao bi točnost 72,9\,\%. Koristimo AUROC, koji ne ovisi o pragu, i prosječnu preciznost (AP). Rezultate prikazujemo za svaku kategoriju zasebno, a ne samo kao jednu ukupnu vrijednost.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{broj_slika.png}
+\caption{Broj slika po kategoriji i dijelu skupa.}
+\label{fig:broj}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Svojstva kategorija: vrsta (O objekt, T tekstura), broj vrsta nedostataka, udio nedostataka u testu, izvorna rezolucija i prosječna pokrivenost slike maskom}
+\label{tab:kategorije}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrr}
+\toprule
+Kategorija & Vrsta & Vrste & Udio & Rez. (px) & Pokr. (\%) \\
+\midrule
+bottle     & O & 3 & 0,76 & 900  & 7,62  \\
+cable      & O & 8 & 0,61 & 1024 & 4,68  \\
+capsule    & O & 5 & 0,83 & 1000 & 1,11  \\
+carpet     & T & 5 & 0,76 & 1024 & 2,11  \\
+grid$^*$   & T & 5 & 0,73 & 1024 & 0,95  \\
+hazelnut   & O & 4 & 0,64 & 1024 & 3,35  \\
+leather    & T & 5 & 0,74 & 1024 & 0,87  \\
+metal\_nut & O & 4 & 0,81 & 700  & 14,49 \\
+pill       & O & 7 & 0,84 & 800  & 3,98  \\
+screw$^*$  & O & 5 & 0,74 & 1024 & 0,34  \\
+tile       & T & 5 & 0,72 & 840  & 9,80  \\
+toothbrush & O & 1 & 0,71 & 1024 & 2,14  \\
+transistor & O & 4 & 0,40 & 1024 & 11,98 \\
+wood       & T & 5 & 0,76 & 1024 & 5,09  \\
+zipper$^*$ & O & 7 & 0,79 & 1024 & 2,62  \\
+\bottomrule
+\multicolumn{6}{l}{\footnotesize $^*$ slike u sivim tonovima; sve ostale su RGB}
+\end{tabular}
+\end{table}
+
+\subsection{Svojstva slika}
+
+Sve slike su kvadratne, s izvornom rezolucijom od $700\times700$ (\texttt{metal\_nut}) do $1024\times1024$ piksela. Kategorije \texttt{grid}, \texttt{screw} i \texttt{zipper} su u sivim tonovima. Pri učitavanju sve slike pretvaramo u RGB (kod sivih se jedan kanal kopira u tri), smanjujemo na $256\times256$ i vrijednosti piksela skaliramo u $[0,1]$. Maske smanjujemo interpolacijom najbližeg susjeda kako bi ostale binarne.
+
+\subsection{Veličina nedostataka}
+
+Za svaku neispravnu testnu sliku računamo koliki postotak slike pokriva maska. Nedostaci su često vrlo mali: 39,7\,\% maski pokriva manje od 1\,\% slike (slika~\ref{fig:velicina}), što je nakon smanjivanja na $256\times256$ manje od oko 655 piksela. Najmanji nedostaci su u kategorijama \texttt{screw} (prosječno 0,34\,\%), \texttt{leather}, \texttt{grid} i \texttt{capsule}, pa očekujemo da će te kategorije biti teže. Neispravni pikseli čine mali dio svih piksela, pa za lokalizaciju uz AUROC koristimo i AP, koji je osjetljiviji na takvu neravnotežu.
+
+Veličina se razlikuje i unutar iste kategorije. Kod \texttt{bottle} nedostatak \texttt{broken\_small} pokriva prosječno 3,07\,\% slike, a \texttt{broken\_large} 11,70\,\%. To podupire pretpostavku da će manji lom biti teže otkriti, ali tu pretpostavku tek trebamo provjeriti rezultatima modela.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{velicina_defekata.png}
+\caption{Raspodjela pokrivenosti slike maskom nedostatka (logaritamska skala), za sve neispravne testne slike.}
+\label{fig:velicina}
+\end{figure}
+
+\subsection{Duplikati i curenje podataka}
+
+Ako bi ista slika bila i u skupu za učenje i u testnom skupu, rezultat na testu bio bi previše optimističan. Za svaku datoteku računamo MD5 sažetak sadržaja. Svih 5354 slika ima različit sadržaj, a nijedna slika za učenje ili validaciju nije u testnom skupu.
+
+\subsection{Zaključci za modeliranje}
+
+\begin{itemize}
+\item Učenje i validacija imaju samo ispravne slike, pa prag određujemo na ispravnim validacijskim slikama.
+\item Zbog neuravnoteženih oznaka koristimo AUROC i AP, a ne točnost.
+\item Zbog malih nedostataka smanjivanje na $256\times256$ može izbrisati dio informacije; to ćemo provjeriti analizom pogrešaka po veličini nedostatka.
+\item Ispravnih testnih slika je malo (467, npr. samo 12 za \texttt{toothbrush}), pa će procjena stope lažnih alarma po kategoriji biti nesigurna.
+\end{itemize}
+
+\section{Plan metoda i eksperimenata}
+\label{sec:plan}
+
+Sve varijante koriste ulaz RGB $256\times256$ i podjelu iz \texttt{manifest.csv}, uče samo na ispravnim slikama i daju kartu anomalnosti $256\times256$. Ocjena slike $s(x)$ je prosjek najvećih 1\,\% vrijednosti karte, a prag $\tau$ je 95. percentil ocjena na validacijskim slikama. Sve varijante koriste isti optimizator, najviše 100 epoha i rano zaustavljanje nakon 10 epoha bez poboljšanja validacijskog gubitka.
+
+\begin{table}[t]
+\centering
+\caption{Varijante modela}
+\label{tab:varijante}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lllll}
+\toprule
+ & Model & Ulaz pri učenju & Gubitak & Karta \\
+\midrule
+A & autoenkoder & čista slika & L1 & $|x-\hat{x}|$ \\
+B & autoenkoder & slika + šum & L1 & $|x-\hat{x}|$ \\
+C & U-Net & slika + umj. nedostatak & BCE+Dice & izlaz \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{A} je konvolucijski autoenkoder s uskim grlom koji uči rekonstruirati ulaz uz L1 gubitak. Karta anomalnosti je apsolutna razlika ulaza i rekonstrukcije, usrednjena po kanalima. \textbf{B} ima istu arhitekturu i gubitak, ali pri učenju ulazu dodajemo Gaussov šum i nasumično maskirane dijelove, a cilj je čista slika; pri testiranju šum ne dodajemo. \textbf{C} na ispravne slike dodaje umjetne nedostatke (tanke crte, nepravilne mrlje, dijelove drugih slika) i automatski bilježi njihovu masku, a mali U-Net uči predvidjeti tu masku (tablica~\ref{tab:varijante}).
+
+Planirani pokusi:
+\begin{enumerate}
+\item A, B i C na svih 15 kategorija. S tri sjemena to je 135 učenja; ako ne bude dovoljno vremena, počinjemo s jednim sjemenom (45 učenja).
+\item Usporedba A i B: mijenja se samo ulaz pri učenju, pa razlika pokazuje učinak šuma.
+\item Usporedba s C: mijenjaju se i model i cilj, pa razliku ne pripisujemo samo jednom faktoru.
+\item Analiza pogrešaka po kategoriji, vrsti i veličini nedostatka.
+\end{enumerate}
+
+Za detekciju je glavna mjera AUROC na razini slike, a uz prag $\tau$ navodimo preciznost, odziv, F1, stopu lažnih alarma i matricu zabune. Za lokalizaciju koristimo AUROC i AP na razini piksela. Rezultate prikazujemo kao srednju vrijednost $\pm$ standardnu devijaciju preko sjemena, po kategoriji i kao prosjek, uz broj parametara i vrijeme obrade po slici.
+
+Još trebamo dogovoriti broj sjemena, optimizator i stopu učenja, veličinu batcha, veličinu uskog grla (A i B), jačinu šuma (B) i vrste umjetnih nedostataka (C).
+
+\begin{thebibliography}{9}
+
+\bibitem{bergmann2019mvtec}
+P.~Bergmann, M.~Fauser, D.~Sattlegger i C.~Steger, ``MVTec AD -- A comprehensive real-world dataset for unsupervised anomaly detection,'' u \emph{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2019., str. 9592--9600.
+
+\bibitem{bergmann2021mvtec}
+P.~Bergmann, K.~Batzner, M.~Fauser, D.~Sattlegger i C.~Steger, ``The MVTec anomaly detection dataset: A comprehensive real-world dataset for unsupervised anomaly detection,'' \emph{International Journal of Computer Vision}, vol.~129, str. 1038--1059, 2021.
+
+\bibitem{vincent2008denoising}
+P.~Vincent, H.~Larochelle, Y.~Bengio i P.-A. Manzagol, ``Extracting and composing robust features with denoising autoencoders,'' u \emph{Proc. 25th Int. Conf. Machine Learning (ICML)}, 2008., str. 1096--1103.
+
+\bibitem{ronneberger2015unet}
+O.~Ronneberger, P.~Fischer i T.~Brox, ``U-Net: Convolutional networks for biomedical image segmentation,'' u \emph{Medical Image Computing and Computer-Assisted Intervention (MICCAI)}, 2015., str. 234--241.
+
+\bibitem{li2021cutpaste}
+C.-L. Li, K.~Sohn, J.~Yoon i T.~Pfister, ``CutPaste: Self-supervised learning for anomaly detection and localization,'' u \emph{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2021., str. 9664--9674.
+
+\bibitem{zavrtanik2021draem}
+V.~Zavrtanik, M.~Kristan i D.~Skočaj, ``DRAEM -- A discriminatively trained reconstruction embedding for surface anomaly detection,'' u \emph{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2021., str. 8330--8339.
+
+\bibitem{kaggle_mvtec}
+Kaggle, ``MVTec AD,'' \url{https://www.kaggle.com/datasets/ipythonx/mvtec-ad}.
+
+\end{thebibliography}
+
+\end{document}
