@@ -1,0 +1,263 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{newtxtext,newtxmath}
+\else
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\fi
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Visual Detection and Localization of Product Defects\\with Neural Networks}
+
+\author{
+\IEEEauthorblockN{Borna Elez, Karla Lučić, Nikša Mujo, Karlo Španović, Ivan Došlić}
+\IEEEauthorblockA{Faculty of Electrical Engineering and Computing, University of Zagreb\\
+Zagreb, Croatia\\
+\{borna.elez, karla.lucic, niksa.mujo, karlo.spanovic, ivan.doslic\}@fer.hr}
+}
+
+\maketitle
+
+\begin{abstract}
+In industrial quality control, images of defect-free products are easy to collect, while defective products are rare and their defects vary widely. We therefore treat defect detection as anomaly detection: a model is trained only on defect-free images and must flag anything that differs from them, both for the whole image and for each pixel. We compare three ways of training a convolutional network for this task: a convolutional autoencoder, a denoising autoencoder and a small U-Net trained to segment synthetic defects. This version of the report describes the problem, the related work, a detailed analysis of the MVTec AD dataset and the planned methods and experiments. The analysis shows that 72.9\,\% of the test images are defective and that 39.7\,\% of the defects cover less than 1\,\% of the image. For this reason, we use threshold-independent metrics (AUROC) and average precision instead of accuracy.
+\end{abstract}
+
+\begin{IEEEkeywords}
+anomaly detection, visual quality control, autoencoder, U-Net, MVTec AD
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Automated visual inspection is used in manufacturing to remove defective products before they reach the customer. A camera takes an image of every product, and a system decides whether the product is acceptable. Manual inspection is slow and expensive, and its quality depends on the experience and attention of the inspector.
+
+Defects differ in appearance, position and size. A bottle can be broken or contaminated, a carpet can have a hole or a colour stain, and a screw can have a scratch on its thread. Many defects cover only a small part of the image. Defective products are also rare, and new kinds of defects can appear during production. It is therefore hard to collect enough labelled examples of every defect type to train a standard supervised classifier. Images of defect-free products, on the other hand, are easy to collect in large numbers.
+
+For these reasons we treat the task as \emph{anomaly detection}. A model is trained only on defect-free (\emph{good}) images and learns what a normal product looks like. For a new image it outputs an \emph{anomaly map}, which gives a score for every pixel, and an \emph{anomaly score} for the whole image. The anomaly score is compared with a threshold to decide whether the product is defective, and the anomaly map shows where the defect is. We do not predict the type of the defect.
+
+The goal of the project is to compare three ways of training a convolutional neural network for this task, using the same data split and the same evaluation:
+\begin{itemize}
+\item \textbf{A:} a convolutional autoencoder that learns to reconstruct good images;
+\item \textbf{B:} the same autoencoder trained to reconstruct the clean image from a corrupted input (denoising autoencoder);
+\item \textbf{C:} a small U-Net trained to segment synthetic defects added to good images.
+\end{itemize}
+We want to understand how the training objective affects the detection and localization of real defects, and whether the results differ between object and texture categories. We do not assume that the more complex approach will work better.
+
+Section~\ref{sec:related} reviews related work, and Section~\ref{sec:data} analyses the dataset. Section~\ref{sec:methods} describes the three methods and Section~\ref{sec:experiments} the planned experiments and evaluation.
+
+\section{Related Work}
+\label{sec:related}
+
+\textbf{Dataset.} Bergmann et al.~\cite{bergmann2019mvtec, bergmann2021mvtec} introduced MVTec AD for unsupervised anomaly detection in industrial images. The training set contains only good images, and the test set contains good and defective images with pixel-level masks. The authors evaluate several methods, including convolutional autoencoders, and find that no single method works best on all categories. They also show a known weakness of reconstruction-based methods: the reconstruction error can be high in normal regions that the autoencoder does not reconstruct well, such as sharp edges and fine texture, which causes false alarms. This makes the autoencoder a natural baseline, but also one whose limitations we need to measure. It is our variant A.
+
+\textbf{Denoising autoencoders.} Vincent et al.~\cite{vincent2008denoising} train an autoencoder to recover the original input from a deliberately corrupted version of it. Because the input and the target differ, the network cannot simply copy its input and has to learn the structure of the data. Variant B uses this idea: the architecture and the loss stay the same as in A, and only the training input changes. Our expectation is that a model trained to remove corruption will also tend to ``repair'' real defects, which would make them stand out in the reconstruction error.
+
+\textbf{Segmentation and synthetic anomalies.} U-Net~\cite{ronneberger2015unet} is an encoder--decoder network for segmentation. Skip connections pass high-resolution features from the encoder directly to the decoder, so the network combines context from deep layers with fine details from shallow layers and produces precise per-pixel masks. Two methods show how to train with synthetic defects when real ones are not available. CutPaste~\cite{li2021cutpaste} cuts a patch from an image and pastes it at another position, and trains a network to recognise such changes. DRAEM~\cite{zavrtanik2021draem} pastes textures from an external dataset into irregular regions of the image and trains a segmentation network to find them. Variant C is inspired by these methods but is not a reproduction of either. An important question for C is whether the network learns to detect real defects or only artefacts of our synthesis procedure.
+
+\section{Data Analysis}
+\label{sec:data}
+
+The full analysis is in the accompanying notebook, which produces all numbers, tables and figures in this section.
+
+\subsection{Source and structure}
+
+We use the Kaggle copy of MVTec AD~\cite{kaggle_mvtec}. It contains 5354 images in 15 categories: 10 objects (for example \texttt{bottle}, \texttt{screw} and \texttt{transistor}) and 5 textures (\texttt{carpet}, \texttt{grid}, \texttt{leather}, \texttt{tile} and \texttt{wood}). Each image belongs to one category and is labelled either \texttt{good} or with the name of a defect type, such as \texttt{broken\_small} or \texttt{crack}. Every defective test image has a binary mask that marks the defect pixels. Fig.~\ref{fig:examples} shows examples. The dataset is released under the CC~BY-NC-SA~4.0 licence, and we use it for educational purposes only.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{examples.png}
+\caption{Examples from five categories. Top: good test image. Middle: defective image. Bottom: the same defective image with its defect mask in red. The defect on \texttt{screw} covers only a few pixels.}
+\label{fig:examples}
+\end{figure*}
+
+\subsection{Labels and data split}
+
+At image level the label is $y=0$ for a good image and $y=1$ for a defective one. At pixel level the label is the defect mask. The official training set contains only good images. From it we randomly select 20\,\% of the images of each category for validation, with a fixed random seed. The validation set is used for early stopping and for choosing the decision threshold. The official test set is kept unchanged and is used only for the final evaluation, never for training, tuning or choosing the threshold. The split is saved in one file (\texttt{manifest.csv}), so all models use exactly the same images. Table~\ref{tab:split} gives the resulting numbers: 2903 training, 726 validation and 1725 test images.
+
+\begin{table}[t]
+\centering
+\caption{Number of images per category and split. Train and validation contain only good images.}
+\label{tab:split}
+\begin{tabular}{lrrrrr}
+\toprule
+ & Train & Val & \multicolumn{2}{c}{Test} & \\
+\cmidrule(lr){4-5}
+Category & good & good & good & defective & Total \\
+\midrule
+bottle     & 167 & 42 & 20 & 63  & 292 \\
+cable      & 179 & 45 & 58 & 92  & 374 \\
+capsule    & 175 & 44 & 23 & 109 & 351 \\
+carpet     & 224 & 56 & 28 & 89  & 397 \\
+grid       & 211 & 53 & 21 & 57  & 342 \\
+hazelnut   & 313 & 78 & 40 & 70  & 501 \\
+leather    & 196 & 49 & 32 & 92  & 369 \\
+metal\_nut & 176 & 44 & 22 & 93  & 335 \\
+pill       & 214 & 53 & 26 & 141 & 434 \\
+screw      & 256 & 64 & 41 & 119 & 480 \\
+tile       & 184 & 46 & 33 & 84  & 347 \\
+toothbrush & 48  & 12 & 12 & 30  & 102 \\
+transistor & 170 & 43 & 60 & 40  & 313 \\
+wood       & 198 & 49 & 19 & 60  & 326 \\
+zipper     & 192 & 48 & 32 & 119 & 391 \\
+\midrule
+Total      & 2903 & 726 & 467 & 1258 & 5354 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Category and label imbalance}
+
+The number of images per category ranges from 102 (\texttt{toothbrush}) to 501 (\texttt{hazelnut}), with a mean of 356.9, a median of 351 and a standard deviation of 91.8 (Fig.~\ref{fig:counts}). \texttt{toothbrush} has only 48 training images, which is very little for training a neural network. Because the categories differ this much, we report results per category and not only as a single average.
+
+In the test set, 72.9\,\% of the images are defective, between 40\,\% (\texttt{transistor}) and 84\,\% (\texttt{pill}) depending on the category (Table~\ref{tab:categories}). This makes accuracy a misleading metric: a model that marks every test image as defective would already reach 72.9\,\% accuracy. We therefore use AUROC and average precision (Section~\ref{sec:experiments}). Each category has between one and eight defect types, 73 in total, with 8 to 30 test images per type (median 17). Results for single defect types will therefore be based on few images.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{images_per_category.png}
+\caption{Number of images per category and split.}
+\label{fig:counts}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Category properties: type (O = object, T = texture), number of defect types, share of defective images in the test set, original resolution and mean mask coverage of defective images.}
+\label{tab:categories}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrr}
+\toprule
+Category & Type & Defect & Defective & Resolution & Coverage \\
+ &  & types & share & (px) & (\%) \\
+\midrule
+bottle     & O & 3 & 0.76 & 900  & 7.62  \\
+cable      & O & 8 & 0.61 & 1024 & 4.68  \\
+capsule    & O & 5 & 0.83 & 1000 & 1.11  \\
+carpet     & T & 5 & 0.76 & 1024 & 2.11  \\
+grid$^*$   & T & 5 & 0.73 & 1024 & 0.95  \\
+hazelnut   & O & 4 & 0.64 & 1024 & 3.35  \\
+leather    & T & 5 & 0.74 & 1024 & 0.87  \\
+metal\_nut & O & 4 & 0.81 & 700  & 14.49 \\
+pill       & O & 7 & 0.84 & 800  & 3.98  \\
+screw$^*$  & O & 5 & 0.74 & 1024 & 0.34  \\
+tile       & T & 5 & 0.72 & 840  & 9.80  \\
+toothbrush & O & 1 & 0.71 & 1024 & 2.14  \\
+transistor & O & 4 & 0.40 & 1024 & 11.98 \\
+wood       & T & 5 & 0.76 & 1024 & 5.09  \\
+zipper$^*$ & O & 7 & 0.79 & 1024 & 2.62  \\
+\bottomrule
+\multicolumn{6}{l}{\footnotesize $^*$ greyscale images; all other categories are RGB}
+\end{tabular}
+\end{table}
+
+\subsection{Image properties}
+
+All images are square, with an original resolution between $700\times700$ (\texttt{metal\_nut}) and $1024\times1024$ pixels. \texttt{grid}, \texttt{screw} and \texttt{zipper} are greyscale. Before training, we convert every image to RGB (for greyscale images the single channel is copied three times), resize it to $256\times256$ pixels with bilinear interpolation and scale pixel values to $[0,1]$. Masks are resized with nearest-neighbour interpolation so that they stay binary.
+
+\subsection{Defect size}
+
+For every defective test image we compute the \emph{mask coverage}, the percentage of image pixels that belong to the defect (Fig.~\ref{fig:size}). Defects are often small: 39.7\,\% of them cover less than 1\,\% of the image. After resizing to $256\times256$, 1\,\% of the image is about 655 pixels, so these defects become small regions of a few hundred pixels or less. The smallest defects are in \texttt{screw} (0.34\,\% on average), \texttt{leather}, \texttt{grid} and \texttt{capsule}, and we expect these categories to be among the hardest.
+
+Defect size also varies within a category, which gives a first idea of easy and hard examples. In \texttt{bottle}, a \texttt{broken\_small} defect covers 3.07\,\% of the image on average and a \texttt{broken\_large} defect 11.70\,\%. We expect large breaks to be easier to detect than small ones. This is a hypothesis based on the data, not yet a measured result, and the error analysis will test it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{defect_size.png}
+\caption{Distribution of mask coverage for all defective test images (log scale).}
+\label{fig:size}
+\end{figure}
+
+\subsection{Duplicates and data leakage}
+
+If the same image were in both the training and the test set, the test results would be too optimistic. We computed the MD5 hash of every file: all 5354 files are distinct, and no training or validation image appears in the test set.
+
+\subsection{Consequences for the experiments}
+
+\begin{itemize}
+\item Training and validation data contain only good images, so the decision threshold is chosen from scores of good validation images only.
+\item Labels are imbalanced, so we use AUROC and average precision instead of accuracy.
+\item Many defects are small, and resizing to $256\times256$ may remove some of them. We will check this by analysing errors as a function of defect size.
+\item There are only 467 good test images (12 for \texttt{toothbrush}), so the false-alarm rate per category will have a large uncertainty.
+\end{itemize}
+
+\section{Methods}
+\label{sec:methods}
+
+\subsection{Problem setup}
+
+All three variants are trained on good images only and produce an anomaly map $M(x)$ of size $256\times256$ for an input image $x$. The image-level anomaly score is the mean of the highest 1\,\% of the values in the map:
+\begin{equation}
+s(x) = \operatorname{mean}\big(\text{top } 1\,\% \text{ of } M(x)\big).
+\end{equation}
+We use this instead of the maximum, which depends on a single pixel and is sensitive to noise, and instead of the mean of the whole map, in which a small defect would disappear. An image is classified as defective when its score exceeds a threshold $\tau$:
+\begin{equation}
+\hat{y} = \begin{cases} 1, & s(x) > \tau,\\ 0, & \text{otherwise.} \end{cases}
+\end{equation}
+Because validation images are all good, $\tau$ is set to the 95th percentile of the scores on the validation set. If good test images behave like good validation images, about 5\,\% of good test images will be flagged as defective. This is not a standard supervised binary classifier: the model never sees a defective image during training, and the decision comes only from how far an image is from what the model learned as normal.
+
+\subsection{Variant A: convolutional autoencoder}
+
+An encoder compresses the image into a lower-dimensional representation (the bottleneck), and a decoder reconstructs the image from it. The network is trained with the L1 loss between the input $x$ and the reconstruction $\hat{x}$. Because it only sees good images, it should learn to reconstruct good structures and fail on defects. The anomaly map is the absolute reconstruction error averaged over the colour channels, $M(x) = \frac{1}{3}\sum_{c} |x_c - \hat{x}_c|$.
+
+\subsection{Variant B: denoising autoencoder}
+
+Variant B uses the same architecture, loss and anomaly map as A. During training, the input is corrupted with Gaussian noise and randomly masked regions, while the target remains the clean image. No corruption is applied at test time. Since only the training input changes, comparing A and B shows the effect of the training objective alone.
+
+\subsection{Variant C: U-Net trained on synthetic defects}
+
+We add synthetic defects to good training images, such as thin lines, irregular blobs and patches copied from other images, and record a binary mask of the changed pixels. A small U-Net learns to predict this mask, using the sum of binary cross-entropy and Dice loss. The Dice loss measures the overlap between the predicted and the true mask, so it is not dominated by the many background pixels. The predicted mask (a probability per pixel) is used directly as the anomaly map. Because C changes both the architecture and the training objective, a difference between C and A or B cannot be assigned to one of these factors alone.
+
+\section{Experimental Setup}
+\label{sec:experiments}
+
+\subsection{Training}
+
+Each variant is trained separately for each of the 15 categories, using the split from Section~\ref{sec:data} and $256\times256$ RGB inputs. All variants use the same optimizer, at most 100 epochs and early stopping when the validation loss has not improved for 10 epochs. We plan to repeat every training run with three random seeds. All hyperparameters will be reported together with the results.
+
+\subsection{Planned experiments}
+
+\begin{enumerate}
+\item \textbf{Comparison of A, B and C} on all categories. Question: which training objective gives the best detection and localization, and does the answer differ between objects and textures?
+\item \textbf{A versus B.} The architecture and loss are the same and only the training input differs, so this isolates the effect of training on corrupted inputs.
+\item \textbf{C versus A and B.} Does learning to segment synthetic defects transfer to real defects?
+\item \textbf{Error analysis} by category, defect type and defect size, including the small-versus-large break hypothesis for \texttt{bottle}.
+\end{enumerate}
+
+\subsection{Evaluation metrics}
+
+The main detection metric is the image-level AUROC, the area under the ROC curve. It equals the probability that a randomly chosen defective image receives a higher score than a randomly chosen good image, so it does not depend on the threshold. With the threshold $\tau$ we also report precision, recall on defective images, F1 score, false-alarm rate and the confusion matrix. For localization we compute AUROC and average precision (AP) over all test pixels. Since defect pixels are a small minority, pixel AUROC can look very good even when the defect is poorly localized; AP focuses on the defect pixels and is more informative in this case. We report each metric per category and as the mean over categories, as mean $\pm$ standard deviation over the random seeds, together with the number of parameters and the processing time per image. We will also show qualitative examples with the input, the true mask and the anomaly maps of all three models.
+
+\begin{thebibliography}{9}
+
+\bibitem{bergmann2019mvtec}
+P.~Bergmann, M.~Fauser, D.~Sattlegger, and C.~Steger, ``MVTec AD -- A comprehensive real-world dataset for unsupervised anomaly detection,'' in \emph{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2019, pp. 9592--9600.
+
+\bibitem{bergmann2021mvtec}
+P.~Bergmann, K.~Batzner, M.~Fauser, D.~Sattlegger, and C.~Steger, ``The MVTec anomaly detection dataset: A comprehensive real-world dataset for unsupervised anomaly detection,'' \emph{International Journal of Computer Vision}, vol.~129, pp. 1038--1059, 2021.
+
+\bibitem{vincent2008denoising}
+P.~Vincent, H.~Larochelle, Y.~Bengio, and P.-A. Manzagol, ``Extracting and composing robust features with denoising autoencoders,'' in \emph{Proc. 25th Int. Conf. Machine Learning (ICML)}, 2008, pp. 1096--1103.
+
+\bibitem{ronneberger2015unet}
+O.~Ronneberger, P.~Fischer, and T.~Brox, ``U-Net: Convolutional networks for biomedical image segmentation,'' in \emph{Medical Image Computing and Computer-Assisted Intervention (MICCAI)}, 2015, pp. 234--241.
+
+\bibitem{li2021cutpaste}
+C.-L. Li, K.~Sohn, J.~Yoon, and T.~Pfister, ``CutPaste: Self-supervised learning for anomaly detection and localization,'' in \emph{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2021, pp. 9664--9674.
+
+\bibitem{zavrtanik2021draem}
+V.~Zavrtanik, M.~Kristan, and D.~Skočaj, ``DRAEM -- A discriminatively trained reconstruction embedding for surface anomaly detection,'' in \emph{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2021, pp. 8330--8339.
+
+\bibitem{kaggle_mvtec}
+Kaggle, ``MVTec AD,'' \url{https://www.kaggle.com/datasets/ipythonx/mvtec-ad}.
+
+\end{thebibliography}
+
+\end{document}
