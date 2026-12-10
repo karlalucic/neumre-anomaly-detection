@@ -34,14 +34,19 @@ reports/      project report and presentation
 
 ## Notebooks and report
 
-- `notebooks/01_analiza_podataka.ipynb`: data analysis (split, statistics,
-  examples, defect size, duplicates). Runs on Kaggle with the dataset attached.
-  It writes `manifest.csv` and the report figures to `analiza/slike/`.
-- `reports/izvjestaj_1/izvjestaj.tex`: report in the IEEE conference template.
-  Copy `primjeri.png`, `broj_slika.png` and `velicina_defekata.png` from the
-  notebook output into `reports/izvjestaj_1/slike/`, then build with
-  `tectonic izvjestaj.tex` or upload the folder to Overleaf. Figures and the
-  PDF are not committed.
+- `notebooks/01_data_analysis.ipynb`: data split and data analysis (label
+  distribution, statistics, example images, image properties, defect size,
+  duplicates) and the PyTorch dataset shared by all experiments. Runs on
+  Kaggle with the dataset attached. It writes `manifest.csv` and the report
+  figures to `outputs/figures/`.
+- `reports/report_en/report.tex`: report in the IEEE conference template
+  (English, main version). Copy `examples.png`, `images_per_category.png` and
+  `defect_size.png` from the notebook output into `reports/report_en/figures/`,
+  then build with `tectonic report.tex` or upload the folder to Overleaf.
+- `reports/izvjestaj_1/izvjestaj.tex`: earlier Croatian version of the report,
+  kept for reference.
+
+Figures and PDFs are not committed.
 
 ## Data
 
