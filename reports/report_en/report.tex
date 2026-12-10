@@ -12,9 +12,13 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{url}
+\usepackage{xcolor}
 \usepackage[hidelinks]{hyperref}
 
 \graphicspath{{figures/}}
+
+% Marks parts that are written in a later checkpoint.
+\newcommand{\todo}[1]{{\color{blue}\textit{[To do: #1]}}}
 
 \begin{document}
 
@@ -29,8 +33,10 @@ Zagreb, Croatia\\
 
 \maketitle
 
+\noindent\textit{Work in progress: version after checkpoint 2 (data and literature). Sections marked ``To do'' are written in later checkpoints.}
+
 \begin{abstract}
-In industrial quality control, images of defect-free products are easy to collect, while defective products are rare and their defects vary widely. We therefore treat defect detection as anomaly detection: a model is trained only on defect-free images and must flag anything that differs from them, both for the whole image and for each pixel. We compare three ways of training a convolutional network for this task: a convolutional autoencoder, a denoising autoencoder and a small U-Net trained to segment synthetic defects. This version of the report describes the problem, the related work, a detailed analysis of the MVTec AD dataset and the planned methods and experiments. The analysis shows that 72.9\,\% of the test images are defective and that 39.7\,\% of the defects cover less than 1\,\% of the image. For this reason, we use threshold-independent metrics (AUROC) and average precision instead of accuracy.
+\todo{written last, once the results are known: problem, approach, main results in numbers and the main conclusion, in about 150 words.}
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -53,7 +59,7 @@ The goal of the project is to compare three ways of training a convolutional neu
 \end{itemize}
 We want to understand how the training objective affects the detection and localization of real defects, and whether the results differ between object and texture categories. We do not assume that the more complex approach will work better.
 
-Section~\ref{sec:related} reviews related work, and Section~\ref{sec:data} analyses the dataset. Section~\ref{sec:methods} describes the three methods and Section~\ref{sec:experiments} the planned experiments and evaluation.
+\todo{at the end: main findings, contributions and a short outline of the report.}
 
 \section{Related Work}
 \label{sec:related}
@@ -119,7 +125,7 @@ Total      & 2903 & 726 & 467 & 1258 & 5354 \\
 
 The number of images per category ranges from 102 (\texttt{toothbrush}) to 501 (\texttt{hazelnut}), with a mean of 356.9, a median of 351 and a standard deviation of 91.8 (Fig.~\ref{fig:counts}). \texttt{toothbrush} has only 48 training images, which is very little for training a neural network. Because the categories differ this much, we report results per category and not only as a single average.
 
-In the test set, 72.9\,\% of the images are defective, between 40\,\% (\texttt{transistor}) and 84\,\% (\texttt{pill}) depending on the category (Table~\ref{tab:categories}). This makes accuracy a misleading metric: a model that marks every test image as defective would already reach 72.9\,\% accuracy. We therefore use AUROC and average precision (Section~\ref{sec:experiments}). Each category has between one and eight defect types, 73 in total, with 8 to 30 test images per type (median 17). Results for single defect types will therefore be based on few images.
+In the test set, 72.9\,\% of the images are defective, between 40\,\% (\texttt{transistor}) and 84\,\% (\texttt{pill}) depending on the category (Table~\ref{tab:categories}). This makes accuracy a misleading metric: a model that marks every test image as defective would already reach 72.9\,\% accuracy. We therefore use AUROC and average precision (Section~\ref{sec:metrics}). Each category has between one and eight defect types, 73 in total, with 8 to 30 test images per type (median 17). Results for single defect types will therefore be based on few images.
 
 \begin{figure}[t]
 \centering
@@ -191,49 +197,32 @@ If the same image were in both the training and the test set, the test results w
 \section{Methods}
 \label{sec:methods}
 
-\subsection{Problem setup}
+\todo{checkpoint 3. For each variant (A: convolutional autoencoder, B: denoising autoencoder, C: U-Net trained on synthetic defects): architecture, loss, how the anomaly map and the image-level anomaly score are computed, how the decision threshold is chosen, the theoretical background and the reasons for the main design choices.}
 
-All three variants are trained on good images only and produce an anomaly map $M(x)$ of size $256\times256$ for an input image $x$. The image-level anomaly score is the mean of the highest 1\,\% of the values in the map:
-\begin{equation}
-s(x) = \operatorname{mean}\big(\text{top } 1\,\% \text{ of } M(x)\big).
-\end{equation}
-We use this instead of the maximum, which depends on a single pixel and is sensitive to noise, and instead of the mean of the whole map, in which a small defect would disappear. An image is classified as defective when its score exceeds a threshold $\tau$:
-\begin{equation}
-\hat{y} = \begin{cases} 1, & s(x) > \tau,\\ 0, & \text{otherwise.} \end{cases}
-\end{equation}
-Because validation images are all good, $\tau$ is set to the 95th percentile of the scores on the validation set. If good test images behave like good validation images, about 5\,\% of good test images will be flagged as defective. This is not a standard supervised binary classifier: the model never sees a defective image during training, and the decision comes only from how far an image is from what the model learned as normal.
-
-\subsection{Variant A: convolutional autoencoder}
-
-An encoder compresses the image into a lower-dimensional representation (the bottleneck), and a decoder reconstructs the image from it. The network is trained with the L1 loss between the input $x$ and the reconstruction $\hat{x}$. Because it only sees good images, it should learn to reconstruct good structures and fail on defects. The anomaly map is the absolute reconstruction error averaged over the colour channels, $M(x) = \frac{1}{3}\sum_{c} |x_c - \hat{x}_c|$.
-
-\subsection{Variant B: denoising autoencoder}
-
-Variant B uses the same architecture, loss and anomaly map as A. During training, the input is corrupted with Gaussian noise and randomly masked regions, while the target remains the clean image. No corruption is applied at test time. Since only the training input changes, comparing A and B shows the effect of the training objective alone.
-
-\subsection{Variant C: U-Net trained on synthetic defects}
-
-We add synthetic defects to good training images, such as thin lines, irregular blobs and patches copied from other images, and record a binary mask of the changed pixels. A small U-Net learns to predict this mask, using the sum of binary cross-entropy and Dice loss. The Dice loss measures the overlap between the predicted and the true mask, so it is not dominated by the many background pixels. The predicted mask (a probability per pixel) is used directly as the anomaly map. Because C changes both the architecture and the training objective, a difference between C and A or B cannot be assigned to one of these factors alone.
-
-\section{Experimental Setup}
+\section{Experiments}
 \label{sec:experiments}
 
-\subsection{Training}
-
-Each variant is trained separately for each of the 15 categories, using the split from Section~\ref{sec:data} and $256\times256$ RGB inputs. All variants use the same optimizer, at most 100 epochs and early stopping when the validation loss has not improved for 10 epochs. We plan to repeat every training run with three random seeds. All hyperparameters will be reported together with the results.
-
-\subsection{Planned experiments}
-
-\begin{enumerate}
-\item \textbf{Comparison of A, B and C} on all categories. Question: which training objective gives the best detection and localization, and does the answer differ between objects and textures?
-\item \textbf{A versus B.} The architecture and loss are the same and only the training input differs, so this isolates the effect of training on corrupted inputs.
-\item \textbf{C versus A and B.} Does learning to segment synthetic defects transfer to real defects?
-\item \textbf{Error analysis} by category, defect type and defect size, including the small-versus-large break hypothesis for \texttt{bottle}.
-\end{enumerate}
+\todo{checkpoint 3. For each experiment: the question or hypothesis it tests, the procedure in enough detail to reproduce it, and all relevant settings (optimizer, learning rate, batch size, number of epochs, early stopping, random seeds, data augmentation).}
 
 \subsection{Evaluation metrics}
+\label{sec:metrics}
 
-The main detection metric is the image-level AUROC, the area under the ROC curve. It equals the probability that a randomly chosen defective image receives a higher score than a randomly chosen good image, so it does not depend on the threshold. With the threshold $\tau$ we also report precision, recall on defective images, F1 score, false-alarm rate and the confusion matrix. For localization we compute AUROC and average precision (AP) over all test pixels. Since defect pixels are a small minority, pixel AUROC can look very good even when the defect is poorly localized; AP focuses on the defect pixels and is more informative in this case. We report each metric per category and as the mean over categories, as mean $\pm$ standard deviation over the random seeds, together with the number of parameters and the processing time per image. We will also show qualitative examples with the input, the true mask and the anomaly maps of all three models.
+The main detection metric is the image-level AUROC, the area under the ROC curve. It equals the probability that a randomly chosen defective image receives a higher score than a randomly chosen good image, so it does not depend on the threshold. With a decision threshold chosen on the validation set we also report precision, recall on defective images, F1 score, false-alarm rate and the confusion matrix. For localization we compute AUROC and average precision (AP) over all test pixels. Since defect pixels are a small minority, pixel AUROC can look very good even when the defect is poorly localized; AP focuses on the defect pixels and is more informative in this case. We report each metric per category and as the mean over categories, as mean $\pm$ standard deviation over the random seeds, together with the number of parameters and the processing time per image. We will also show qualitative examples with the input, the true mask and the anomaly maps of all three models.
+
+\section{Results}
+\label{sec:results}
+
+\todo{checkpoint 3 (first results), final version for checkpoint 4. Quantitative results per category and on average with the metrics above, qualitative examples of good and bad cases, and error analysis (for example by defect size and type).}
+
+\section{Discussion}
+\label{sec:discussion}
+
+\todo{checkpoint 4. Interpretation of the results, comparison with the literature, limitations of the approach and what we learned, including from experiments that did not work.}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+\todo{checkpoint 4. Short summary of the main findings and possible next steps.}
 
 \begin{thebibliography}{9}
 
