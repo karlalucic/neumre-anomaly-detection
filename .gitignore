@@ -25,5 +25,4 @@ access_token
 
 # Report build output (figures come from the notebook)
 reports/**/slike/
-reports/**/*.pdf
 reports/**/figures/
