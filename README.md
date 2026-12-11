@@ -43,10 +43,12 @@ reports/      project report and presentation
   (English, main version). Copy `examples.png`, `images_per_category.png` and
   `defect_size.png` from the notebook output into `reports/report_en/figures/`,
   then build with `tectonic report.tex` or upload the folder to Overleaf.
+  The compiled version is `reports/report_en/report.pdf`.
 - `reports/izvjestaj_1/izvjestaj.tex`: earlier Croatian version of the report,
-  kept for reference.
+  kept for reference. The compiled version is `reports/izvjestaj_1/izvjestaj.pdf`.
 
-Figures and PDFs are not committed.
+Figures are not committed. The compiled report PDFs are committed so the
+current version can be read without building it.
 
 ## Data
 
