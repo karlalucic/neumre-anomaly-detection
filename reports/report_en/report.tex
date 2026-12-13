@@ -8,7 +8,7 @@
   \usepackage{fontspec}
   \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
 \fi
-\usepackage{amsmath}
+\usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{url}
@@ -33,7 +33,7 @@ Zagreb, Croatia\\
 
 \maketitle
 
-\noindent\textit{Work in progress: version after checkpoint 2 (data and literature). Sections marked ``To do'' are written in later checkpoints.}
+\noindent\textit{Work in progress: version after checkpoint 3 (methods, experiments and first results). Sections marked ``To do'' are written in later checkpoints.}
 
 \begin{abstract}
 \todo{written last, once the results are known: problem, approach, main results in numbers and the main conclusion, in about 150 words.}
@@ -201,27 +201,221 @@ If the same image were in both the training and the test set, the test results w
 \section{Methods}
 \label{sec:methods}
 
-\todo{checkpoint 3. For each variant (A: convolutional autoencoder, B: denoising autoencoder, C: U-Net trained on synthetic defects): architecture, loss, how the anomaly map and the image-level anomaly score are computed, how the decision threshold is chosen, the theoretical background with references to the original papers (for example denoising autoencoders and U-Net), and the reasons for the main design choices.}
+All three variants are trained only on good images of one category and produce an anomaly map $M(x)\in\mathbb{R}^{256\times256}$ with a value for every pixel of the input image $x$. They differ in the model and in the training objective (Table~\ref{tab:variants}). A and B share the architecture and the loss and differ only in the training input, so comparing them isolates the effect of the corrupted input. C changes both the model and the objective, so a difference between C and the autoencoders cannot be assigned to only one of the two.
+
+\begin{table}[t]
+\centering
+\caption{The three variants.}
+\label{tab:variants}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llll}
+\toprule
+ & Training input & Target & Anomaly map \\
+\midrule
+A & good image & same image & reconstruction error \\
+B & corrupted good image & clean image & reconstruction error \\
+C & image with synthetic defects & defect mask & defect probability \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Variant A: convolutional autoencoder}
+
+An autoencoder maps the input to a smaller code and back to the input space. Our encoder has five convolutional layers with $4\times4$ kernels and stride~2. Each layer halves the resolution, so a $3\times256\times256$ image becomes a $64\times8\times8$ code, 48 times fewer values than the input. The number of channels is 32, 64, 128, 256 and 64. The decoder mirrors the encoder with transposed convolutions and ends with a sigmoid, so the output $\hat{x}$ has values in $[0,1]$ like the input. All other layers use batch normalization~\cite{ioffe2015batchnorm} and a LeakyReLU activation with slope 0.2. The model has 1.91 million parameters.
+
+The model is trained to reproduce its input with the L1 loss $\mathcal{L}=\frac{1}{N}\sum_i |x_i-\hat{x}_i|$ over all $N$ pixel values. The code is too small to store the whole image, so the model has to learn what good products typically look like. A defect does not fit this learned appearance, so we expect the model to reconstruct it poorly. The anomaly map is the per-pixel reconstruction error, averaged over the three colour channels: $M(x)=\frac{1}{3}\sum_{c}|x_c-\hat{x}_c|$. We use the L1 loss rather than the squared error because it is less sensitive to a few large errors, and it is often reported to give slightly sharper reconstructions.
+
+\subsection{Variant B: denoising autoencoder}
+
+A denoising autoencoder~\cite{vincent2008denoising} is trained to restore a clean input from a corrupted version of it. This prevents the model from learning to simply copy its input, which is a known problem of autoencoders with enough capacity: a model that copies well also copies defects, and then the reconstruction error does not show them. Variant B uses the model and loss of variant A, but during training the input is corrupted in two ways at the same time. Gaussian noise with standard deviation 0.1 is added to every pixel, and the image is divided into $32\times32$ patches, each of which is set to zero (black) with probability 0.25. The loss compares the output with the clean image. To restore a blanked patch, the model has to fill it in from the good image around it, which is what we want it to do with a defect at test time. At test time the input is not corrupted, and the anomaly map is computed as in variant A.
+
+\subsection{Variant C: U-Net trained on synthetic defects}
+
+Variant C turns the problem into supervised segmentation. We add synthetic defects to good training images, record the mask of the changed pixels and train a network to predict this mask. Real defects and real masks are never used for training. The approach follows DRAEM~\cite{zavrtanik2021draem} and CutPaste~\cite{li2021cutpaste} in a simplified form: DRAEM also trains a reconstruction network and uses textures from an external dataset, and we use neither.
+
+\textbf{Synthetic defects.} The shape of a defect is made from uniform random noise on a coarse grid, enlarged to $256\times256$ with bilinear interpolation and thresholded at a random value between 0.8 and 0.95. The grid size along each axis is chosen at random from 2, 4, 8, 16 and 32, once per batch. A coarse grid gives large blobs, a fine grid small spots, and a grid that is coarse in one direction and fine in the other gives long, thin shapes similar to scratches. The region is filled either with a randomly shifted copy of another training image or with a random colour plus Gaussian noise, and blended into the image with a random opacity between 0.5 and 1. Each training image gets a defect with probability 0.5, and the others stay unchanged and have an empty mask, so that the model also learns to predict no defect on good images. (A few selected images also get an empty mask when no noise value is above the threshold, so in total about 54\,\% of the masks are empty.) The non-empty defect regions cover between 0.3\,\% and 12\,\% of the image (5th and 95th percentile), with a median of 3.0\,\%, which is similar to the size of real defects (Section~\ref{sec:data}). Fig.~\ref{fig:synthetic} shows examples.
+
+\textbf{U-Net.} The U-Net~\cite{ronneberger2015unet} is an encoder--decoder network with skip connections. The encoder has four levels with 32, 64, 128 and 256 channels and halves the resolution between levels with max pooling. The decoder doubles the resolution with transposed convolutions and concatenates the encoder features of the same resolution (skip connections), which keeps the fine detail that a segmentation output needs. Each level has two $3\times3$ convolutions with batch normalization and ReLU. A final $1\times1$ convolution gives one logit per pixel, and its sigmoid is the predicted probability $p$ that the pixel belongs to a defect. With 1.93 million parameters, the U-Net has almost the same size as the autoencoder.
+
+\textbf{Loss.} The loss is the sum of the binary cross-entropy and the Dice loss~\cite{milletari2016vnet}, $1-\frac{2\sum p\,m+1}{\sum p+\sum m+1}$, where $m$ is the synthetic mask and the sums go over all pixels of the batch. Defect pixels are a small minority, and binary cross-entropy alone can be kept low by predicting ``no defect'' everywhere. The Dice loss measures the overlap between prediction and mask and does not depend on the number of background pixels. The anomaly map is the predicted probability, $M(x)=p$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{synthetic_defects.png}
+\caption{Synthetic defects for training variant C. Top: training input; bottom: target mask. Some images stay unchanged and have an empty mask.}
+\label{fig:synthetic}
+\end{figure}
+
+\subsection{Anomaly score and decision threshold}
+
+All variants use the same steps after the anomaly map. The map is smoothed with a Gaussian filter ($\sigma=4$ pixels), which removes isolated noisy pixels, since a real defect covers a connected region. The image-level anomaly score $s(x)$ is the mean of the highest 1\,\% of the map values (655 pixels). The maximum alone would depend on a single pixel, and the mean of the whole map would hide a small defect among the many good pixels.
+
+An image is marked as defective when $s(x)>\tau$. The threshold $\tau$ is the 95th percentile of the scores of the good validation images of the same category, so we expect about 5\,\% false alarms on good images. The threshold is chosen without any defective image, as it would have to be in a factory where defects are rare and unknown in advance.
 
 \section{Experiments}
 \label{sec:experiments}
 
-\todo{checkpoint 3. For each experiment: the question or hypothesis it tests, the procedure in enough detail to reproduce it, and all relevant settings (optimizer, learning rate, batch size, number of epochs, early stopping, random seeds, data augmentation).}
+\subsection{Questions}
+
+The experiments answer three questions:
+\begin{enumerate}
+\item \textbf{Does a corrupted training input help the autoencoder (A vs.\ B)?} Hypothesis: B reconstructs defects worse than A, because it was trained to replace damaged regions with normal content. This gives a larger error on defects and better detection.
+\item \textbf{Does training on synthetic defects transfer to real defects (C vs.\ A and B)?} Hypothesis: C is better on defects that look like our synthetic ones (stains, foreign material, missing parts) and worse on defects that do not, for example a correct part in a wrong position.
+\item \textbf{Where do the methods fail?} We compare objects and textures and test the hypothesis from the data analysis that small defects are harder to detect.
+\end{enumerate}
+
+\subsection{Setup}
+
+Every variant is trained separately on each of the 15 categories with three random seeds (0, 1, 2), which gives 135 trained models. The seed changes the initial weights, the order of the training images and the random corruption or synthetic defects. All variants use the same training procedure: the Adam optimizer~\cite{kingma2015adam} with learning rate $10^{-3}$, batch size 16 and at most 100 epochs. No data augmentation is used. After every epoch we compute the same loss on the good validation images (the validation loss). For B and C the validation images get the same corruption or synthetic defects in every epoch, so the validation loss changes only because the model changes. Training stops after 10 epochs without a lower validation loss, and we keep the weights of the best epoch. Images are prepared as described in Section~\ref{sec:data}. All settings are in one cell of the notebook and can be changed there.
+
+As a sanity check we also evaluate a \emph{mean image} reference that learns nothing. It ``reconstructs'' every image as the mean good training image of its category, so its anomaly map is the difference from the average product. A trained model should do better than this reference.
+
+The experiments ran on the GPU of a Mac with an Apple M5 chip (PyTorch MPS backend). Training all 135 models took 3.6 hours. The code is in the accompanying notebook, and all results in this report come from a single run of it.
 
 \subsection{Evaluation metrics}
 \label{sec:metrics}
 
-The main detection metric is the image-level AUROC, the area under the ROC curve~\cite{fawcett2006roc}. It equals the probability that a randomly chosen defective image receives a higher score than a randomly chosen good image, so it does not depend on the threshold. With a decision threshold chosen on the validation set we also report precision, recall on defective images, F1 score, false-alarm rate and the confusion matrix. For localization we compute AUROC and average precision (AP) over all test pixels. Since defect pixels are a small minority, pixel AUROC can look very good even when the defect is poorly localized; AP focuses on the defect pixels and is more informative for such imbalanced data~\cite{saito2015precision}. We report each metric per category and as the mean over categories, as mean $\pm$ standard deviation over the random seeds, together with the number of parameters and the processing time per image. We will also show qualitative examples with the input, the true mask and the anomaly maps of all three models.
+The main detection metric is the image-level AUROC, the area under the ROC curve~\cite{fawcett2006roc}. It equals the probability that a randomly chosen defective image receives a higher score than a randomly chosen good image, so it does not depend on the threshold. With a decision threshold chosen on the validation set we also report precision, recall on defective images, F1 score and the false-alarm rate (the share of good images marked as defective). For localization we compute AUROC and average precision (AP) over all test pixels. Since defect pixels are a small minority, pixel AUROC can look very good even when the defect is poorly localized; AP focuses on the defect pixels and is more informative for such imbalanced data~\cite{saito2015precision}. We report each metric per category and as the mean over categories, as mean $\pm$ standard deviation over the random seeds, together with the number of parameters and the processing time per image. We also show qualitative examples with the input, the true mask and the anomaly maps of all three models.
 
 \section{Results}
 \label{sec:results}
 
-\todo{checkpoint 3 (first results), final version for checkpoint 4. Quantitative results per category and on average with the metrics above, qualitative examples of good and bad cases, and error analysis (for example by defect size and type).}
+All numbers in this section come from one run of the notebook. Unless stated otherwise, a number is the mean over the three seeds, and $\pm$ gives the standard deviation over the seeds. For the means over several categories we first average over the categories within one seed and then compute the mean and standard deviation over the seeds. Table~\ref{tab:summary} gives the overview and Table~\ref{tab:percategory} the results per category.
+
+\begin{table}[t]
+\centering
+\caption{Mean over all 15 categories. F1 and false-alarm rate (FAR) use the threshold $\tau$ chosen on the validation set. Time: anomaly map and score per test image.}
+\label{tab:summary}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lcccccc}
+\toprule
+ & Image & Pixel & Pixel & F1 & FAR & ms per \\
+ & AUROC & AUROC & AP & & & image \\
+\midrule
+A & .781\,$\pm$\,.003 & .869\,$\pm$\,.001 & .336\,$\pm$\,.011 & .584 & .124 & 0.9 \\
+B & .794\,$\pm$\,.008 & .891\,$\pm$\,.011 & .371\,$\pm$\,.008 & .624 & .122 & 0.9 \\
+C & .745\,$\pm$\,.031 & .686\,$\pm$\,.039 & .246\,$\pm$\,.009 & .637 & .151 & 4.1 \\
+mean image & .668 & .801 & .231 & .388 & .111 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Image AUROC and pixel AP per category (mean over three seeds; standard deviation in the mean rows). Ref.: the mean image reference. The best value in each row and metric is in bold.}
+\label{tab:percategory}
+\begin{tabular}{lcccccccc}
+\toprule
+ & \multicolumn{4}{c}{Image AUROC} & \multicolumn{4}{c}{Pixel AP} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Category & A & B & C & Ref. & A & B & C & Ref. \\
+\midrule
+bottle & .915 & \textbf{.946} & .852 & .911 & .380 & \textbf{.471} & .206 & .376 \\
+cable & .517 & .532 & .481 & \textbf{.619} & .057 & .108 & .022 & \textbf{.203} \\
+capsule & .642 & \textbf{.649} & .426 & .635 & .232 & \textbf{.257} & .033 & .233 \\
+carpet & .582 & \textbf{.632} & .611 & .370 & .175 & \textbf{.296} & .228 & .135 \\
+grid & .977 & \textbf{.985} & .859 & .754 & .467 & \textbf{.538} & .044 & .011 \\
+hazelnut & \textbf{.955} & .952 & .851 & .764 & \textbf{.635} & .628 & .361 & .504 \\
+leather & .826 & .811 & \textbf{.971} & .659 & .550 & \textbf{.562} & .334 & .151 \\
+metal\_nut & .442 & .568 & \textbf{.889} & .316 & .286 & \textbf{.374} & .322 & .191 \\
+pill & .742 & .671 & \textbf{.826} & .719 & .376 & .266 & \textbf{.400} & .312 \\
+screw & \textbf{.834} & .757 & .373 & .167 & .084 & \textbf{.137} & .007 & .011 \\
+tile & .810 & .854 & \textbf{.937} & .844 & .227 & .292 & \textbf{.755} & .264 \\
+toothbrush & .991 & \textbf{.996} & .881 & .931 & .453 & \textbf{.497} & .204 & .375 \\
+transistor & .561 & .635 & .400 & \textbf{.725} & .157 & .211 & .052 & \textbf{.371} \\
+wood & \textbf{.989} & \textbf{.989} & .919 & .938 & .491 & .479 & \textbf{.514} & .275 \\
+zipper & .928 & \textbf{.933} & .893 & .674 & \textbf{.465} & .443 & .212 & .053 \\
+\midrule
+mean (objects) & .753\,$\pm$\,.001 & \textbf{.764\,$\pm$\,.013} & .687\,$\pm$\,.061 & .646 & .313\,$\pm$\,.008 & \textbf{.339\,$\pm$\,.017} & .182\,$\pm$\,.012 & .263 \\
+mean (textures) & .837\,$\pm$\,.007 & .854\,$\pm$\,.012 & \textbf{.859\,$\pm$\,.027} & .713 & .382\,$\pm$\,.018 & \textbf{.433\,$\pm$\,.010} & .375\,$\pm$\,.017 & .167 \\
+mean (all) & .781\,$\pm$\,.003 & \textbf{.794\,$\pm$\,.008} & .745\,$\pm$\,.031 & .668 & .336\,$\pm$\,.011 & \textbf{.371\,$\pm$\,.008} & .246\,$\pm$\,.009 & .231 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{qualitative.png}
+\caption{Qualitative results (seed 0). Columns: input, true mask, reconstruction of A, anomaly maps of A, B and C. Each map has its own colour scale. The number above a map is $s(x)/\tau$; values above 1 mean that the image is marked as defective.}
+\label{fig:qualitative}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.7\textwidth]{failures.png}
+\caption{Failure cases of B (seed 0) in its three weakest categories. For each category: the defective image with the lowest $s(x)/\tau$ (a missed defect) and the good image with the highest $s(x)/\tau$ (a false alarm). The missing cable is reconstructed as a normal empty hole; the bright edge of a good metal nut gives a higher error than a scratch.}
+\label{fig:failures}
+\end{figure*}
+
+\subsection{Sanity checks}
+
+Before interpreting the results we checked that they can be trusted:
+\begin{itemize}
+\item \textbf{Metrics.} With the true label as the score, our AUROC function returns 1.0, and with random scores 0.48. The AP of a random anomaly map equals the share of defect pixels, which is between 0.002 (\texttt{screw}) and 0.117 per category (mean 0.033). A and B are above this level in all categories. C is at or below it on \texttt{cable} and \texttt{transistor}.
+\item \textbf{Completeness and leakage.} All 135 runs finished, and no training or validation image is in the test set.
+\item \textbf{Reference.} A and B beat the mean image reference on the mean image AUROC, pixel AUROC, pixel AP and F1, and have a higher image AUROC than the reference in 12 of the 15 categories. The reference has slightly fewer false alarms (11\,\% vs.\ 12\,\%). C beats it on image AUROC and pixel AP, but not on pixel AUROC (0.686 vs.\ 0.801), because its maps are close to zero on most pixels, including many defect pixels.
+\item \textbf{Seeds.} For A and B the mean over all categories changes little between seeds (standard deviation of the mean image AUROC 0.003 and 0.008). Within single categories B varies more than A (average standard deviation 0.025 vs.\ 0.011), and C varies much more (0.088).
+\item \textbf{Threshold.} The threshold was chosen for 5\,\% false alarms, but on the test set the false-alarm rate is 12\,\% for A and B. Section~\ref{sec:failures} shows that most of this comes from two categories.
+\end{itemize}
+
+\subsection{A vs.\ B: does a corrupted input help?}
+
+B is better than A on the mean of all three metrics: image AUROC 0.794 vs.\ 0.781, pixel AUROC 0.891 vs.\ 0.869 and pixel AP 0.371 vs.\ 0.336. B is better for each of the three seeds, and in 10 of the 15 categories for image AUROC and 11 for pixel AP. The difference is small for detection and larger for localization. The largest gains are on \texttt{metal\_nut} (image AUROC 0.442 $\rightarrow$ 0.568), \texttt{transistor} (0.561 $\rightarrow$ 0.635) and \texttt{carpet} (pixel AP 0.175 $\rightarrow$ 0.296). Fig.~\ref{fig:qualitative} shows an example: on the carpet colour stain, the error map of A is noisy over the whole texture, while B gives one clear region on the defect.
+
+B is worse than A on \texttt{pill}, \texttt{screw} and \texttt{leather} (and very slightly on \texttt{hazelnut}). On \texttt{pill} one seed of B stopped after 24 epochs and reached an image AUROC of only 0.523, against 0.719 and 0.770 for the other two seeds; without this seed B is as good as A on \texttt{pill}. B also varies more between seeds than A in general, so less stable training may be a weakness of B and not only bad luck.
+
+The expected outcome is therefore confirmed: B detects and localizes defects better than A for every seed. The effect is small for detection (0.013 image AUROC) and larger for localization (0.035 pixel AP). We did not measure whether this is because B reconstructs defects worse, as we assumed, or because its maps have less noise on normal regions, as the example suggests. Comparing the mean error inside and outside the defect masks would answer this.
+
+\subsection{C: does training on synthetic defects transfer?}
+
+C has the lowest mean image AUROC (0.745) and pixel AP (0.246), but the results depend strongly on the category. C is the best variant on four categories, by a large margin on \texttt{leather} (0.971 vs.\ 0.826 for A), \texttt{metal\_nut} (0.889 vs.\ 0.568 for B) and \texttt{tile} (pixel AP 0.755 vs.\ 0.292 for B). On textures it is on average as good as B for detection (0.859 vs.\ 0.854). On the other hand, C has an image AUROC below 0.5 on \texttt{cable}, \texttt{capsule}, \texttt{screw} and \texttt{transistor}. On \texttt{cable} and \texttt{capsule} it is close to random guessing. On \texttt{transistor} (all seeds) and on two seeds of \texttt{screw}, good images even get higher scores than defective ones, so C reacts to something other than the defects.
+
+The recall per defect type shows that the hypothesis holds only in part. C clearly helps on stains and foreign material: it finds 91\,\% of \texttt{glue\_strip} defects in \texttt{tile} (B: 11\,\%), 98\,\% of \texttt{metal\_contamination} in \texttt{carpet} (B: 18\,\%) and 79\,\% of \texttt{color} defects in \texttt{pill} (B: 9\,\%). As expected, it fails on most defects that are a wrong arrangement of normal parts, such as a missing or swapped cable (recall 0 and 6\,\%) or a misplaced transistor (20\,\%, B: 67\,\%). But there are clear exceptions in both directions. C finds every flipped \texttt{metal\_nut} (A: 0\,\%, B: 14\,\%), although a flip is a wrong arrangement; a possible reason, which we have not tested, is that the back of the nut has a different surface. And C misses some local defects that B finds, such as \texttt{metal\_contamination} in \texttt{grid} (30\,\% vs.\ 100\,\%) and it finds fewer defects than B on the small objects \texttt{capsule} (9\,\% vs.\ 27\,\%) and \texttt{screw} (10\,\% vs.\ 14\,\%). So the type of defect alone does not explain when the synthetic training transfers.
+
+C is also much less stable. The standard deviation of the image AUROC over seeds is 0.088 on average per category, against 0.011 for A. On \texttt{screw} the three seeds give 0.130, 0.031 and 0.957. The pixel AP of the good seed (0.002) equals the random level for \texttt{screw}, so even this seed does not find the defects; it separates the images by something else. The validation loss of C also jumps from epoch to epoch (Fig.~\ref{fig:curves}), so early stopping picks its best epoch partly by chance.
+
+Finally, C has the highest F1 (0.637) because it finds more defective images (recall 0.569 vs.\ 0.548 for B), but it also has the most false alarms (15\,\%). It is about four times slower than the autoencoders (4.1 vs.\ 0.9\,ms per image), because its convolutions work at full resolution, while all three models have about 1.9 million parameters.
+
+\subsection{Training}
+
+In the examples in Fig.~\ref{fig:curves}, A and B train smoothly, and their training and validation losses stay close, so there is no sign of overfitting. In some runs of B the validation loss has single spikes, but much smaller ones than for C. Many of their runs only stopped at the limit of 100 epochs (31\,\% for A and 56\,\% for B), and the loss was still slowly decreasing, so longer training could improve them. C stopped after 59 epochs on average. Training all 135 models took 3.6 hours: 31 minutes for A, 34 minutes for B and 2.5 hours for C.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{training_curves.png}
+\caption{Training and validation loss for one object and one texture (seed 0). The loss of C is binary cross-entropy plus Dice, so its scale differs from A and B.}
+\label{fig:curves}
+\end{figure}
+
+\subsection{Where do the methods fail?}
+\label{sec:failures}
+
+\textbf{Objects and textures.} All variants are better on textures than on objects (Table~\ref{tab:percategory}). The gap is largest for C (0.859 vs.\ 0.687). On a texture every region should look like every other region, so a local defect is easy to see. On an object, a defect can also be a normal part in the wrong place.
+
+\textbf{Defect size.} Fig.~\ref{fig:size_recall} shows the recall (the share of defective images with $s(x)>\tau$) by mask coverage. The smallest defects (below 0.5\,\% of the image, 317 images) are found least often: 33\,\% by A, 35\,\% by B and 39\,\% by C. Recall increases up to defects of 1--3\,\% of the image (about 60\,\%), which confirms the hypothesis from the data analysis. For larger defects, however, recall decreases again for A and B, and A finds only 36\,\% of the defects larger than 10\,\% of the image. Many of the largest defects are a missing, flipped or misplaced part (for example \texttt{flip} in \texttt{metal\_nut} or \texttt{misplaced} in \texttt{transistor}). The autoencoder reconstructs such an image as a normal-looking product, so the error stays low. C finds 79\,\% of the defects larger than 10\,\%. Within \texttt{bottle}, our expectation that large breaks are easier to find than small ones was not confirmed: A finds 77\,\% of the large and 82\,\% of the small breaks, and only B finds the large ones more often (88\,\% vs.\ 82\,\%).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{recall_by_size.png}
+\caption{Recall on defective test images by defect size (mask coverage), over all categories and seeds.}
+\label{fig:size_recall}
+\end{figure}
+
+\textbf{Defect types.} Some of the hardest defect types are wrong arrangements of normal parts, but others are small local changes. No variant finds \texttt{missing\_cable} in \texttt{cable} (recall 0 for all three), and A and B find none of \texttt{cable\_swap} and \texttt{combined} in \texttt{cable}. They also find none of the local defects \texttt{poke\_insulation} in \texttt{cable}, \texttt{damaged\_case} in \texttt{transistor} and \texttt{faulty\_imprint} in \texttt{pill}. The easiest types, which all three variants find in almost every case, include holes in \texttt{wood}, cracks in \texttt{tile} and the \texttt{print} defect in \texttt{hazelnut}. For A and B, the recall on \texttt{leather} is also close to 1, but this is inflated, because their threshold marks almost every \texttt{leather} image as defective (see below). C reaches a similar recall (81--98\,\% per type) with only 6\,\% false alarms.
+
+\textbf{False alarms.} The false-alarm rate of A and B is 12\,\% instead of the expected 5\,\%. About three quarters of it comes from two categories: A and B mark 99\,\% of the good test images of \texttt{leather} and 43\,\% of \texttt{carpet} as defective. Without these two, the rate is 3.4\,\% for A and 3.1\,\% for B, close to the target. The mean image reference, which learns nothing, also marks 81\,\% of the good \texttt{leather} test images (and 14\,\% of \texttt{carpet}) as defective. This suggests that the good test images of \texttt{leather} differ as a whole from the good training images, so a threshold chosen on validation images from the training folder does not transfer to them. We have not yet found what the difference is. The ranking of the \texttt{leather} images is still reasonable (image AUROC 0.83, pixel AUROC 0.98 for A), but the fixed threshold is useless there.
+
+\textbf{Image AUROC below 0.5.} The mean image reference has an image AUROC below 0.5 on \texttt{screw} (0.167), \texttt{metal\_nut} (0.316) and \texttt{carpet} (0.370). In these categories the good test images differ more from the average training image than the defective ones do. We have not yet checked why; possible reasons are the position of the object or the lighting. This does not make detection impossible: on the same test images C reaches 0.889 on \texttt{metal\_nut} and A reaches 0.834 on \texttt{screw}. A on \texttt{metal\_nut} (0.442) is also below 0.5. The failure case of B in Fig.~\ref{fig:failures}, which has the same model, shows one possible reason: the error at the bright edge of a good nut is larger than on a real scratch, a known weakness of the reconstruction error~\cite{bergmann2019ssim}.
+
+\subsection{Qualitative results}
+
+Fig.~\ref{fig:qualitative} shows one defective image of five categories with the anomaly maps of all variants. A and B mark the break in \texttt{bottle}, the crack in \texttt{hazelnut} and the crack in \texttt{tile}. Their reconstructions are blurry, so the error is also high on normal fine details. This is most visible on \texttt{screw}, where the whole screw has a high error and the small defect at its tip is not visible in the map. The maps of C are mostly empty with a few sharp spots. When a spot is on the defect, the localization is precise, as in \texttt{hazelnut}, but C often misses the defect or marks a normal region. Fig.~\ref{fig:failures} shows the missed defects and the false alarms of the best variant, B, in its three weakest categories.
+
 
 \section{Discussion}
 \label{sec:discussion}
 
-\todo{checkpoint 4. Interpretation of the results, comparison with the literature, limitations of the approach and what we learned, including from experiments that did not work.}
+\todo{checkpoint 4. Interpretation of the results, comparison with the literature, limitations of the approach and what we learned, including from experiments that did not work. First observations are already given in Section~\ref{sec:results}.}
 
 \section{Conclusion}
 \label{sec:conclusion}
@@ -259,6 +453,21 @@ T.~Fawcett, ``An introduction to ROC analysis,'' \emph{Pattern Recognition Lette
 
 \bibitem{saito2015precision}
 T.~Saito and M.~Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,'' \emph{PLoS ONE}, vol.~10, no.~3, e0118432, 2015.
+
+\bibitem{vincent2008denoising}
+P.~Vincent, H.~Larochelle, Y.~Bengio, and P.-A. Manzagol, ``Extracting and composing robust features with denoising autoencoders,'' in \emph{Proc. 25th Int. Conf. Machine Learning (ICML)}, 2008, pp. 1096--1103.
+
+\bibitem{ronneberger2015unet}
+O.~Ronneberger, P.~Fischer, and T.~Brox, ``U-Net: Convolutional networks for biomedical image segmentation,'' in \emph{Medical Image Computing and Computer-Assisted Intervention (MICCAI)}, 2015, pp. 234--241.
+
+\bibitem{milletari2016vnet}
+F.~Milletari, N.~Navab, and S.-A. Ahmadi, ``V-Net: Fully convolutional neural networks for volumetric medical image segmentation,'' in \emph{Proc. 4th Int. Conf. 3D Vision (3DV)}, 2016, pp. 565--571.
+
+\bibitem{ioffe2015batchnorm}
+S.~Ioffe and C.~Szegedy, ``Batch normalization: Accelerating deep network training by reducing internal covariate shift,'' in \emph{Proc. 32nd Int. Conf. Machine Learning (ICML)}, 2015, pp. 448--456.
+
+\bibitem{kingma2015adam}
+D.~P. Kingma and J.~Ba, ``Adam: A method for stochastic optimization,'' in \emph{Proc. 3rd Int. Conf. Learning Representations (ICLR)}, 2015.
 
 \end{thebibliography}
 

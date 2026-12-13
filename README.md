@@ -34,15 +34,18 @@ reports/      project report and presentation
 
 ## Notebooks and report
 
-- `notebooks/01_data_analysis.ipynb`: data split and data analysis (label
-  distribution, statistics, example images, image properties, defect size,
-  duplicates) and the PyTorch dataset shared by all experiments. Runs on
-  Kaggle with the dataset attached. It writes `manifest.csv` and the report
-  figures to `outputs/figures/`.
+- `notebooks/mvtec_anomaly_detection.ipynb`: the whole project in one notebook.
+  Part I is the data split and data analysis, Part II the three variants
+  (A, B, C), Part III the training of all 135 models (3 variants x 15
+  categories x 3 seeds) and Part IV the results, error analysis and sanity
+  checks. All settings are in one cell per part. It needs a GPU (NVIDIA or
+  Apple silicon) and runs on Kaggle, on Google Colab or locally from the
+  `notebooks/` folder after `python scripts/download_data.py`. It writes
+  `manifest.csv`, the trained models, the results as CSV files and the report
+  figures to `outputs/`.
 - `reports/report_en/report.tex`: report in the IEEE conference template
-  (English, main version). Copy `examples.png`, `images_per_category.png` and
-  `defect_size.png` from the notebook output into `reports/report_en/figures/`,
-  then build with `tectonic report.tex` or upload the folder to Overleaf.
+  (English, main version). Copy the figures from the notebook output (`outputs/figures/`) into
+  `reports/report_en/figures/`, then build with `tectonic report.tex` or upload the folder to Overleaf.
   The compiled version is `reports/report_en/report.pdf`.
 - `reports/izvjestaj_1/izvjestaj.tex`: earlier Croatian version of the report,
   kept for reference. The compiled version is `reports/izvjestaj_1/izvjestaj.pdf`.
@@ -100,9 +103,9 @@ Use `scripts/download_data.py`. It needs a Kaggle API token.
 python scripts/download_data.py
 ```
 
-The script downloads the full archive once (about 5 GB), extracts only bottle,
-hazelnut and tile (the notebook on Kaggle uses all 15 categories) into `data/mvtec_ad/<category>/` and deletes the archive.
-You need about 6 GB of free disk space during the download. Categories that
+The script downloads the full archive once (about 5 GB), extracts all 15
+categories into `data/mvtec_ad/<category>/` and deletes the archive. You need
+about 10 GB of free disk space during the download. Categories that
 are already present are skipped, so the script is safe to run again.
 
 ### Check the data
