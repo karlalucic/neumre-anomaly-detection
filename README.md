@@ -44,9 +44,8 @@ reports/      project report and presentation
   `manifest.csv`, the trained models, the results as CSV files and the report
   figures to `outputs/`.
 - `reports/report_en/report.tex`: report in the IEEE conference template
-  (English, main version). Copy `examples.png`, `images_per_category.png` and
-  `defect_size.png` from the notebook output into `reports/report_en/figures/`,
-  then build with `tectonic report.tex` or upload the folder to Overleaf.
+  (English, main version). Copy the figures from the notebook output (`outputs/figures/`) into
+  `reports/report_en/figures/`, then build with `tectonic report.tex` or upload the folder to Overleaf.
   The compiled version is `reports/report_en/report.pdf`.
 - `reports/izvjestaj_1/izvjestaj.tex`: earlier Croatian version of the report,
   kept for reference. The compiled version is `reports/izvjestaj_1/izvjestaj.pdf`.
