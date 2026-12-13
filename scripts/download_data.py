@@ -1,4 +1,4 @@
-"""Download the MVTec AD categories used in this project from Kaggle.
+"""Download the MVTec AD categories used in this project (all 15) from Kaggle.
 
 Kaggle serves the dataset as a single archive, so the script downloads it once,
 extracts only the selected categories into data/mvtec_ad/<category>/ and
@@ -10,7 +10,7 @@ token (~/.kaggle/access_token or KAGGLE_API_TOKEN).
 
 Usage:
     python scripts/download_data.py
-    python scripts/download_data.py --categories bottle tile
+    python scripts/download_data.py --categories bottle tile   # only some
 """
 
 import argparse
@@ -21,7 +21,10 @@ import zipfile
 from pathlib import Path
 
 KAGGLE_DATASET = "ipythonx/mvtec-ad"
-CATEGORIES = ["bottle", "hazelnut", "tile"]
+CATEGORIES = [
+    "bottle", "cable", "capsule", "carpet", "grid", "hazelnut", "leather", "metal_nut",
+    "pill", "screw", "tile", "toothbrush", "transistor", "wood", "zipper",
+]
 SPLITS = ["train", "test", "ground_truth"]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
